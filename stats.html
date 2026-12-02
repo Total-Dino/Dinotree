@@ -27,7 +27,7 @@ input[type=date]{background:#000;color:#00cc00;border:1px solid #00aa00;padding:
 <div id="view-main">
 <div id="summary">Loading...</div>
 <div id="chart-box">
-<div class="bar"><button data-m="people" class="on">People / day</button><button data-m="total">Total people</button><button data-m="new">New people / day</button><button data-m="games">Games / day</button></div>
+<div class="bar"><button data-m="people" class="on">People / day</button><button data-m="total">Total people</button><button data-m="new">New people / day</button><button data-m="games">Games / day</button><button data-m="shares">Share clicks / day</button></div>
 <svg id="chart" viewBox="0 0 340 230"></svg>
 <div id="chart-note">Loading...</div>
 <div class="bar"><button data-r="7">7 days</button><button data-r="30" class="on">30 days</button><button data-r="90">90 days</button><button data-r="0">All</button></div>
@@ -54,7 +54,7 @@ const firebaseConfig = {
   messagingSenderId: "457914985041",
   appId: "1:457914985041:web:0b57a0d40238219512a670"
 };
-let days = [], pages = null, players = null, sortKey = 'first', range = 0;
+let shares = [], sharesErr = '', days = [], pages = null, players = null, sortKey = 'first', range = 0;
 const $ = id => document.getElementById(id);
 function aggregate(list, range, today) { // -> { games, rows:[{n, first, all}] }
   const cutoff = range ? new Date(new Date(today + 'T00:00:00Z').getTime() - range * 864e5).toISOString().slice(0, 10) : '';
@@ -97,16 +97,17 @@ async function loadPeopleHistory() { // the REST api returns createTime (the day
   return out;
 }
 function series(m, from, to) { // -> { pts: [{ d, v, est }], dataStart }, or null if this metric has no data yet
-  const newBy = {}, lb = {}, gamesBy = {}, exactBy = {};
+  const newBy = {}, lb = {}, gamesBy = {}, exactBy = {}, sharesBy = {};
+  shares.forEach(d => { sharesBy[d.id] = (d.x || 0) + (d.facebook || 0); });
   (people || []).forEach(p => { newBy[p.c] = (newBy[p.c] || 0) + 1; new Set([p.c, p.l]).forEach(d => { lb[d] = (lb[d] || 0) + 1; }); }); // lb: players whose first or last day is d
   days.forEach(d => { gamesBy[d.id] = d.games || 0; if (typeof d.people === 'number') exactBy[d.id] = d.people; });
-  const ids = m === 'games' ? days.map(d => d.id) : m === 'people' ? Object.keys(lb).concat(Object.keys(exactBy)) : Object.keys(newBy); if (!ids.length) return null;
+  const ids = m === 'games' ? days.map(d => d.id) : m === 'shares' ? shares.map(d => d.id) : m === 'people' ? Object.keys(lb).concat(Object.keys(exactBy)) : Object.keys(newBy); if (!ids.length) return null;
   const dataStart = ids.reduce((a, b) => a < b ? a : b), pts = []; let run = 0;
   for (let d = dataStart, k = 0; d <= to && k < 3000; d = shiftDay(d, 1), k++) {
     run += newBy[d] || 0;
     if (d < from) continue;
     let v, est = false;
-    if (m === 'total') v = run; else if (m === 'new') v = newBy[d] || 0; else if (m === 'games') v = gamesBy[d] || 0;
+    if (m === 'total') v = run; else if (m === 'new') v = newBy[d] || 0; else if (m === 'games') v = gamesBy[d] || 0; else if (m === 'shares') v = sharesBy[d] || 0;
     else { const ex = exactBy[d] || 0, low = lb[d] || 0; v = Math.max(ex, low); est = low > ex; } // exact count when the game recorded one, else "at least" from player records
     pts.push({ d, v, est });
   }
@@ -125,7 +126,8 @@ function drawChart() {
   const [from, to] = chartRange(), s = series(metric, from, to);
   const W = Math.max(280, svg.parentNode.clientWidth || 340), H = 230, L = 40, R = 12, T = 14, B = 28;
   svg.setAttribute('viewBox', '0 0 ' + W + ' ' + H);
-  if (metric !== 'games' && metric !== 'people' && !people && peopleErr) { svg.innerHTML = ''; note.textContent = "Couldn't load the player history (" + peopleErr + ")."; return; }
+  if (metric === 'shares' && sharesErr) { svg.innerHTML = ''; note.textContent = "Couldn't load share clicks. The Firestore rules may not allow reading shareStats."; return; }
+  if (metric !== 'games' && metric !== 'people' && metric !== 'shares' && !people && peopleErr) { svg.innerHTML = ''; note.textContent = "Couldn't load the player history (" + peopleErr + ")."; return; }
   if (!s || !s.pts.length) { svg.innerHTML = ''; note.textContent = 'No data in this range yet.'; return; }
   const pts = s.pts, n = pts.length, top = niceMax(Math.max(...pts.map(q => q.v)));
   const X = i => L + (n > 1 ? i / (n - 1) : .5) * (W - L - R), Y = v => H - B - v / top * (H - T - B);
@@ -147,7 +149,7 @@ function drawChart() {
     t.textContent = prettyDay(q.d) + ': ' + (q.est ? 'at least ' : '') + q.v; t.setAttribute('x', cx > W / 2 ? cx - 8 : cx + 8); t.setAttribute('text-anchor', cx > W / 2 ? 'end' : 'start'); t.setAttribute('y', T + 10);
   };
   $('hit').onpointermove = show; $('hit').onpointerdown = show; $('hit').onpointerleave = () => { tip.style.display = 'none'; };
-  note.textContent = (metric === 'people' ? 'Different browsers that played each day' : metric === 'total' ? 'Different people who have played' : metric === 'new' ? 'People playing for the first time' : 'Finished games') + ', counted since ' + prettyDay(s.dataStart) + '. Latest: ' + pts[n - 1].v + '.' + (pts.some(q => q.est) ? ' Dashed = at least this many (older days).' : '');
+  note.textContent = (metric === 'people' ? 'Different browsers that played each day' : metric === 'total' ? 'Different people who have played' : metric === 'new' ? 'People playing for the first time' : metric === 'shares' ? 'Share button clicks (X plus Facebook; presses, not finished posts)' : 'Finished games') + ', counted since ' + prettyDay(s.dataStart) + '. Latest: ' + pts[n - 1].v + '.' + (pts.some(q => q.est) ? ' Dashed = at least this many (older days).' : '') + (metric === 'shares' ? ' In this range: X ' + shares.filter(d => d.id >= from && d.id <= to).reduce((a, d) => a + (d.x || 0), 0) + ', Facebook ' + shares.filter(d => d.id >= from && d.id <= to).reduce((a, d) => a + (d.facebook || 0), 0) + '.' : '');
 }
 document.querySelectorAll('button[data-m]').forEach(b => b.onclick = () => { metric = b.dataset.m; document.querySelectorAll('button[data-m]').forEach(x => x.classList.toggle('on', x === b)); drawChart(); });
 document.querySelectorAll('button[data-r]').forEach(b => b.onclick = () => { chartDays = +b.dataset.r; custom = false; document.querySelectorAll('button[data-r]').forEach(x => x.classList.toggle('on', x === b)); drawChart(); });
@@ -185,6 +187,7 @@ async function start() {
   } catch (e) { pages = null; }
   try { days = (await firebase.firestore().collection('guessStats').get()).docs.map(d => Object.assign({ id: d.id }, d.data())); }
   catch (e) { $('summary').textContent = 'Could not load the counts (have the Firestore rules been updated?).'; return; }
+  try { shares = (await firebase.firestore().collection('shareStats').get()).docs.map(d => Object.assign({ id: d.id }, d.data())); } catch (e) { sharesErr = 'rules'; }
   players = await loadPlayers(new Date().toISOString().slice(0, 10));
   loadPeopleHistory().then(p => { people = p; }).catch(e => { peopleErr = e.message; }).then(drawChart);
   render();

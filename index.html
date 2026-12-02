@@ -1688,12 +1688,23 @@ function showVictory() {
 // Facebook no longer takes pre-filled text from a link, so what people see is the Open Graph tags on GAME_URL
 // (title, description, image in <head>), not the "quote" param.
 const GAME_URL = 'https://totaldino.com/dinotree';
+// the link people share carries a tag so Wix Analytics can show visits that came from shares (campaign dinotree_share)
+function taggedUrl(network) {
+  return GAME_URL + '?utm_source=' + (network === 'x' ? 'twitter' : 'facebook') + '&utm_medium=social&utm_campaign=dinotree_share';
+}
+// counts a press of a share button, one number per day per network (see stats.html). this counts presses, not finished posts.
+function logShare(network) {
+  const key = network === 'x' ? 'x' : 'facebook';
+  getDb().then(db => db.collection('shareStats').doc(todayStr()).set({ [key]: firebase.firestore.FieldValue.increment(1) }, { merge: true })).catch(() => {});
+}
 function shareVictory(network) {
   const text = "I got the dino in " + guessHintPhrase() + "! \ud83e\udd96";
+  const link = taggedUrl(network);
   const shareUrl = network === 'x'
-    ? 'https://twitter.com/intent/tweet?text=' + encodeURIComponent(text) + '&url=' + encodeURIComponent(GAME_URL) + '&hashtags=Dinosaurs,Paleontology'
-    : 'https://www.facebook.com/sharer/sharer.php?u=' + encodeURIComponent(GAME_URL) + '&quote=' + encodeURIComponent(text);
+    ? 'https://twitter.com/intent/tweet?text=' + encodeURIComponent(text) + '&url=' + encodeURIComponent(link) + '&hashtags=Dinosaurs,Paleontology'
+    : 'https://www.facebook.com/sharer/sharer.php?u=' + encodeURIComponent(link) + '&quote=' + encodeURIComponent(text);
   window.open(shareUrl, '_blank', 'noopener,noreferrer');
+  logShare(network); // after the window opens so the popup is never blocked
 }
 
 document.addEventListener('keydown', e => { if (e.key === 'Escape') ['overlay','clade-overlay','board-overlay'].forEach(id => document.getElementById(id).classList.remove('show')); });
